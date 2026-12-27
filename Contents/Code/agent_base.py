@@ -71,7 +71,7 @@ class AgentBase(object):
     }
 
     token = None
-    
+
     site_code_mapping = {
         'daum': 'KD',
         'tving': 'KV',
@@ -895,13 +895,13 @@ class AgentBase(object):
             index = int(season_index)
         except Exception:
             index = 1
-        # 여섯 자리 이상은 1 시즌 취급 (202501)
+        # 여섯 자리 이상은 연도+시즌(YYYYSS) 취급 (예: 202501 -> 1, 202104 -> 4)
         if index > 99999:
-            index = 1
-        # 네 자리 이상은 사용자 정의 시즌
+            index = index % 100
+        # 네~다섯 자리는 사용자 정의 시즌
         elif index > 999:
             index = index
-        # 세 자리 이상은 재생 버전별 시즌
+        # 세 자리는 재생 버전별 시즌
         elif index > 99:
             index = index % 100
         return str(index)
