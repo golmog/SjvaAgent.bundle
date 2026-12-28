@@ -185,7 +185,7 @@ class ModuleFtv(AgentBase):
                                         arts = meta_info_episode.get('art')
                                         if isinstance(arts, list) and len(arts) > 0:
                                             image_url = arts[-1]
-                                            self.set_http_data(image_url, metadata_episode.thumbs, valid_names)
+                                            self.set_http_data(image_url, metadata_episode.thumbs, valid_names, timeout=self.get_image_timeout())
                                         metadata_episode.thumbs.validate_keys(valid_names)
                                     except Exception as e:
                                         Log.Exception(str(e))
@@ -262,6 +262,7 @@ class ModuleFtv(AgentBase):
                 skip_aspects.add('poster')
             if yaml_skip.get('art'):
                 skip_aspects.add('landscape')
+        image_timeout = self.get_image_timeout()
         for item in sorted(meta_info.get('art') or (), key=lambda k: k.get('score') or 0, reverse=True):
             image_url = item.get('value') or item.get('thumb')
             aspect = item.get('aspect') or 'poster'
@@ -271,7 +272,7 @@ class ModuleFtv(AgentBase):
             if target is None or not image_url or image_url in target[1]:
                 continue
             try:
-                self.set_http_data(image_url, target[0], target[1], preview=item.get('thumb'))
+                self.set_http_data(image_url, target[0], target[1], preview=item.get('thumb'), timeout=image_timeout)
             except Exception as e:
                 Log.Exception(str(e))
         if 'poster' not in skip_aspects:
@@ -301,6 +302,7 @@ class ModuleFtv(AgentBase):
             'banner':[metadata_season.banners, set()]
         }
         Log.Debug('[%s] 업데이트 시즌: %s as %s', media.id, season_no, media_season_index_for_meta)
+        image_timeout = self.get_image_timeout()
         for item in sorted(meta_info.get('art') or (), key=lambda k: k.get('score') or 0, reverse=True):
             image_url = item.get('value') or item.get('thumb')
             aspect = item.get('aspect') or 'poster'
@@ -308,7 +310,7 @@ class ModuleFtv(AgentBase):
             if not process or not image_url or image_url in process[1]:
                 continue
             try:
-                self.set_http_data(image_url, process[0], process[1], preview=item.get('thumb'))
+                self.set_http_data(image_url, process[0], process[1], preview=item.get('thumb'), timeout=image_timeout)
             except Exception:
                 Log.Exception('시즌 포스터 다운로드 중 오류')
 

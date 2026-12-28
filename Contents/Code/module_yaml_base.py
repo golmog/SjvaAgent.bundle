@@ -276,7 +276,7 @@ class ModuleYamlBase(AgentBase):
         except Exception as exception:
             Log.Exception(str(exception))
 
-    def set_data_media(self, meta, data, field, is_primary, clean_if_loaded=False):
+    def set_data_media(self, meta, data, field, is_primary, clean_if_loaded=False, timeout=None):
         try:
             meta = getattr(meta, field)
             valid_names = set()
@@ -294,7 +294,7 @@ class ModuleYamlBase(AgentBase):
                         elif image_url.startswith('https://cdn.discordapp.com/attachments'):
                             ddns = Prefs['server'].rstrip('/')
                             image_url = image_url.replace('https://cdn.discordapp.com', ddns)
-                        self.set_http_data(image_url, meta, valid_names, preview=media.get('thumb'))
+                        self.set_http_data(image_url, meta, valid_names, preview=media.get('thumb'), timeout=timeout)
                     except Exception:
                         Log.Exception('')
             if is_primary or (clean_if_loaded and len(valid_names) > 0):

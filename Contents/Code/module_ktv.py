@@ -243,6 +243,7 @@ class ModuleKtv(AgentBase):
                 skip_aspects.add('poster')
             if yaml_skip.get('art'):
                 skip_aspects.add('landscape')
+        image_timeout = self.get_image_timeout()
         for item in sorted(remote_metadata.get('thumb') or (), key=lambda k: k.get('score') or 0, reverse=True):
             image_url = item.get('value') or item.get('thumb')
             aspect = item.get('aspect') or 'poster'
@@ -252,7 +253,7 @@ class ModuleKtv(AgentBase):
             if container is None or not image_url or image_url in data_urls[aspect]:
                 continue
             try:
-                self.set_http_data(image_url, container, data_urls[aspect], preview=item.get('thumb'))
+                self.set_http_data(image_url, container, data_urls[aspect], preview=item.get('thumb'), timeout=image_timeout)
             except Exception as e:
                 Log.Exception(str(e))
 
@@ -311,7 +312,7 @@ class ModuleKtv(AgentBase):
             if image_url in data_urls[aspect]:
                 continue
             try:
-                image_data = HTTP.Request(image_url).content
+                image_data = HTTP.Request(image_url, timeout=self.get_image_timeout()).content
                 if not image_data or len(image_data) < 16:
                     Log.Warn("유효하지 않은 이미지 데이터: %s", image_url)
                     continue
@@ -380,10 +381,11 @@ class ModuleKtv(AgentBase):
                     info_json[code] = daum_episode_info
             return daum_episode_info
 
+        image_timeout = self.get_image_timeout()
         def set_episode_thumb(thumb_url, episode, valid_thumb_names, preview=None):
             if not thumb_url or thumb_url in valid_thumb_names:
                 return
-            self.set_http_data(thumb_url, episode.thumbs, valid_thumb_names, preview=preview)
+            self.set_http_data(thumb_url, episode.thumbs, valid_thumb_names, preview=preview, timeout=image_timeout)
 
         valid_thumb_names = set()
         daum_episode_info = None

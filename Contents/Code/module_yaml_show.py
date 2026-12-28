@@ -118,9 +118,10 @@ class ModuleYamlShow(ModuleYamlBase):
 
             self.set_data_person(metadata, data, 'roles', is_primary)
 
-            self.set_data_media(metadata, data, 'posters', is_primary, clean_if_loaded=clean_yaml_media)
-            self.set_data_media(metadata, data, 'art', is_primary, clean_if_loaded=clean_yaml_media)
-            self.set_data_media(metadata, data, 'themes', is_primary, clean_if_loaded=clean_yaml_media)
+            image_timeout = self.get_image_timeout()
+            self.set_data_media(metadata, data, 'posters', is_primary, clean_if_loaded=clean_yaml_media, timeout=image_timeout)
+            self.set_data_media(metadata, data, 'art', is_primary, clean_if_loaded=clean_yaml_media, timeout=image_timeout)
+            self.set_data_media(metadata, data, 'themes', is_primary, clean_if_loaded=clean_yaml_media, timeout=image_timeout)
             self.set_data_extras(metadata, data, 'extras', is_primary)
 
             index_list = [index for index in media.seasons]
@@ -136,7 +137,7 @@ class ModuleYamlShow(ModuleYamlBase):
                         continue
 
                     @task
-                    def UpdateSeason(metadata=metadata, data=data, media=media, metadata_season=metadata_season, media_season_index=media_season_index, is_primary=is_primary, clean_yaml_media=clean_yaml_media):
+                    def UpdateSeason(metadata=metadata, data=data, media=media, metadata_season=metadata_season, media_season_index=media_season_index, is_primary=is_primary, clean_yaml_media=clean_yaml_media, image_timeout=image_timeout):
                         data_season = data['seasons'][str(media_season_index)]
                         value = self.get(data_season, 'title', None)
                         if value is not None:
@@ -148,8 +149,8 @@ class ModuleYamlShow(ModuleYamlBase):
                             #metadata_season.summary = value
                             self.set_season_info_by_web(media, media_season_index, summary=value)
 
-                        self.set_data_media(metadata_season, data_season, 'posters', is_primary, clean_if_loaded=clean_yaml_media)
-                        self.set_data_media(metadata_season, data_season, 'art', is_primary, clean_if_loaded=clean_yaml_media)
+                        self.set_data_media(metadata_season, data_season, 'posters', is_primary, clean_if_loaded=clean_yaml_media, timeout=image_timeout)
+                        self.set_data_media(metadata_season, data_season, 'art', is_primary, clean_if_loaded=clean_yaml_media, timeout=image_timeout)
                         self.set_data_extras(metadata_season, data_season, 'extras', is_primary)
 
 
@@ -169,7 +170,7 @@ class ModuleYamlShow(ModuleYamlBase):
                             self.set_data_person(metadata_episode, data, 'writers', is_primary)
                             self.set_data_person(metadata_episode, data, 'directors', is_primary)
                             self.set_data_extras(metadata_episode, data_episode, 'extras', is_primary)
-                            self.set_data_media(metadata_episode, data_episode, 'thumbs', is_primary, clean_if_loaded=clean_yaml_media)
+                            self.set_data_media(metadata_episode, data_episode, 'thumbs', is_primary, clean_if_loaded=clean_yaml_media, timeout=image_timeout)
         except Exception as e:
             Log.Exception('')
 

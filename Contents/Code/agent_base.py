@@ -730,7 +730,17 @@ class AgentBase(object):
             return site_code
 
 
-    def set_http_data(self, url, container, valid_names, preview=None):
+    def get_image_timeout(self, default=30):
+        try:
+            user_timeout = int(Prefs['timeout'])
+            if user_timeout > 0:
+                return min(default, user_timeout)
+        except Exception:
+            pass
+        return default
+
+
+    def set_http_data(self, url, container, valid_names, preview=None, timeout=None):
         """
         2026-03-25 halfaider
         Media는 다운로드를 즉시 하고 Preview는 나중에 필요할 때 다운로드 하는 방식
@@ -744,7 +754,10 @@ class AgentBase(object):
 
         def process(target_url, proxy_class):
             try:
-                data = HTTP.Request(target_url).content
+                if timeout is not None:
+                    data = HTTP.Request(target_url, timeout=timeout).content
+                else:
+                    data = HTTP.Request(target_url).content
             except Exception as e:
                 data = None
                 Log.Error("다운로드 실패 (%s): %s", target_url, str(e))
