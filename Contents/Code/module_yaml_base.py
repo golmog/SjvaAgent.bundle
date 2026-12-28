@@ -276,7 +276,7 @@ class ModuleYamlBase(AgentBase):
         except Exception as exception:
             Log.Exception(str(exception))
 
-    def set_data_media(self, meta, data, field, is_primary):
+    def set_data_media(self, meta, data, field, is_primary, clean_if_loaded=False):
         try:
             meta = getattr(meta, field)
             valid_names = set()
@@ -297,7 +297,7 @@ class ModuleYamlBase(AgentBase):
                         self.set_http_data(image_url, meta, valid_names, preview=media.get('thumb'))
                     except Exception:
                         Log.Exception('')
-            if is_primary:
+            if is_primary or (clean_if_loaded and len(valid_names) > 0):
                 meta.validate_keys(valid_names)
             #Log(meta)
 

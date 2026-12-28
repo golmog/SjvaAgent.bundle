@@ -79,7 +79,7 @@ class ModuleFtv(AgentBase):
 
 
 
-    def update(self, metadata, media, lang):
+    def update(self, metadata, media, lang, yaml_skip=None):
         #self.base_update(metadata, media, lang)
         try:
             seasons_to_update = JSON.ObjectFromString(Prefs['seasons_to_update']) or {}
@@ -101,16 +101,23 @@ class ModuleFtv(AgentBase):
             info_json = self.get_info_json(media)
             if isinstance(info_json, dict):
                 meta_info = info_json.get('show')
-        if not meta_info:
-            meta_info = self.send_info(self.module_name, metadata.id)
-            if isinstance(meta_info, dict) and is_write_json:
-                self.save_info(media, {'show' : meta_info})
-        #Log(json.dumps(meta_info, indent=4))
         section_id = self.get_section_id(media.id)
-        try:
-            self.update_info(metadata, meta_info, media, section_id)
-        except Exception:
-            Log.Exception("기본 정보 업데이트 실패")
+        if not (yaml_skip and yaml_skip.get('skip_show_info')):
+            if not meta_info:
+                meta_info = self.send_info(self.module_name, metadata.id)
+                if isinstance(meta_info, dict) and is_write_json:
+                    self.save_info(media, {'show' : meta_info})
+            #Log(json.dumps(meta_info, indent=4))
+            try:
+                self.update_info(metadata, meta_info, media, section_id, yaml_skip=yaml_skip)
+            except Exception:
+                Log.Exception("기본 정보 업데이트 실패")
+
+        skip_seasons = (yaml_skip or {}).get('seasons') or ()
+        skip_episodes = (yaml_skip or {}).get('episodes') or ()
+        if yaml_skip and yaml_skip.get('skip_all_seasons'):
+            return
+
         @parallelize
         def UpdateSeasons():
             index_list = sorted(media.seasons.keys(), key=get_sort_key)
@@ -119,6 +126,9 @@ class ModuleFtv(AgentBase):
             for media_season_index in index_list:
                 Log.Debug('[%s] Current season index: %s', media.id, media_season_index)
                 try:
+                    if str(media_season_index) in skip_seasons:
+                        Log.Debug("[%s] YAML 커버 시즌 건너뛰기: %s", media.id, media_season_index)
+                        continue
                     """
                     2026-03-17 halfaider
                     사용자 설정값에서 지정한 시즌만 업데이트
@@ -138,10 +148,11 @@ class ModuleFtv(AgentBase):
                         if isinstance(season_meta_info, dict) and is_write_json:
                             self.append_info(media, season_code, season_meta_info)
 
-                    @task
-                    def UpdateSeason(metadata=metadata, media=media, media_season_index=media_season_index, season_meta_info=season_meta_info, media_season_index_for_meta=media_season_index_for_meta, section_id=section_id):
-                        metadata_season = metadata.seasons[media_season_index]
-                        self.update_season(media_season_index, metadata_season, season_meta_info, media, media_season_index_for_meta, section_id)
+                    if not (yaml_skip and yaml_skip.get('skip_show_info')):
+                        @task
+                        def UpdateSeason(metadata=metadata, media=media, media_season_index=media_season_index, season_meta_info=season_meta_info, media_season_index_for_meta=media_season_index_for_meta, section_id=section_id):
+                            metadata_season = metadata.seasons[media_season_index]
+                            self.update_season(media_season_index, metadata_season, season_meta_info, media, media_season_index_for_meta, section_id)
 
                     # 에피소드 업데이트
                     meta_info_episodes = season_meta_info.get('episodes') or {}
@@ -154,6 +165,8 @@ class ModuleFtv(AgentBase):
                     Log.Debug("[%s] Episode count: API=%s Metadata=%s Media=%s Missing=%s", media.id, count_api, count_metadata, count_media, count_api - max(count_metadata, count_media))
 
                     for media_episode_index in media_episodes:
+                        if (str(media_season_index), str(media_episode_index)) in skip_episodes:
+                            continue
                         metadata_episode = metadata_episodes[media_episode_index]
                         meta_info_episode = meta_info_episodes.get(media_episode_index)
 
@@ -191,7 +204,7 @@ class ModuleFtv(AgentBase):
 
 
 
-    def update_info(self, metadata, meta_info, media, section_id):
+    def update_info(self, metadata, meta_info, media, section_id, yaml_skip=None):
         metadata.title = meta_info.get('title') or ''
         metadata.original_title = meta_info.get('originaltitle') or ''
 
@@ -243,9 +256,17 @@ class ModuleFtv(AgentBase):
 
         # poster
         art_map = {'poster': [metadata.posters, set()], 'landscape' : [metadata.art, set()], 'banner':[metadata.banners, set()]}
+        skip_aspects = set()
+        if yaml_skip:
+            if yaml_skip.get('posters'):
+                skip_aspects.add('poster')
+            if yaml_skip.get('art'):
+                skip_aspects.add('landscape')
         for item in sorted(meta_info.get('art') or (), key=lambda k: k.get('score') or 0, reverse=True):
             image_url = item.get('value') or item.get('thumb')
             aspect = item.get('aspect') or 'poster'
+            if aspect in skip_aspects:
+                continue
             target = art_map.get(aspect)
             if target is None or not image_url or image_url in target[1]:
                 continue
@@ -253,20 +274,23 @@ class ModuleFtv(AgentBase):
                 self.set_http_data(image_url, target[0], target[1], preview=item.get('thumb'))
             except Exception as e:
                 Log.Exception(str(e))
-        metadata.posters.validate_keys(art_map['poster'][1])
-        metadata.art.validate_keys(art_map['landscape'][1])
+        if 'poster' not in skip_aspects:
+            metadata.posters.validate_keys(art_map['poster'][1])
+        if 'landscape' not in skip_aspects:
+            metadata.art.validate_keys(art_map['landscape'][1])
         metadata.banners.validate_keys(art_map['banner'][1])
 
         # 테마
-        valid_names = []
-        if meta_info.get('use_theme'):
-            tvdb_id = None
-            for tmp in meta_info.get('code_list') or ():
-                if len(tmp) > 1 and tmp[0] == 'tvdb_id':
-                    tvdb_id = tmp[1]
-                    break
-            self.set_themes(metadata, meta_info, valid_names, tvdb_id)
-        metadata.themes.validate_keys(valid_names)
+        if not (yaml_skip and yaml_skip.get('themes')):
+            valid_names = []
+            if meta_info.get('use_theme'):
+                tvdb_id = None
+                for tmp in meta_info.get('code_list') or ():
+                    if len(tmp) > 1 and tmp[0] == 'tvdb_id':
+                        tvdb_id = tmp[1]
+                        break
+                self.set_themes(metadata, meta_info, valid_names, tvdb_id)
+            metadata.themes.validate_keys(valid_names)
 
 
     def update_season(self, season_no, metadata_season, meta_info, media, media_season_index_for_meta, section_id):

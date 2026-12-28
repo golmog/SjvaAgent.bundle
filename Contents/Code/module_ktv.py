@@ -205,7 +205,7 @@ class ModuleKtv(AgentBase):
         except Exception as e:
             Log.Exception(str(e))
 
-    def update_info(self, metadata, media, remote_metadata, data_urls, has_multiple_seasons, section_id):
+    def update_info(self, metadata, media, remote_metadata, data_urls, has_multiple_seasons, section_id, yaml_skip=None):
         if media.title:
             metadata.title = media.title.split('|')[0].strip()
         else:
@@ -237,9 +237,17 @@ class ModuleKtv(AgentBase):
             'landscape': metadata.art,
             'banner': metadata.banners
         }
+        skip_aspects = set()
+        if yaml_skip:
+            if yaml_skip.get('posters'):
+                skip_aspects.add('poster')
+            if yaml_skip.get('art'):
+                skip_aspects.add('landscape')
         for item in sorted(remote_metadata.get('thumb') or (), key=lambda k: k.get('score') or 0, reverse=True):
             image_url = item.get('value') or item.get('thumb')
             aspect = item.get('aspect') or 'poster'
+            if aspect in skip_aspects:
+                continue
             container = poster_templates.get(aspect)
             if container is None or not image_url or image_url in data_urls[aspect]:
                 continue
@@ -264,10 +272,11 @@ class ModuleKtv(AgentBase):
         self.set_roles(metadata, remote_metadata, role_types=('actor', 'director', 'credits'))
 
         # 테마
-        tvdb_id = self.get_tvdb_id(remote_metadata)
-        if tvdb_id:
-            Log.Debug("metadata_id='%s' : TVDB_ID='%s'", metadata.id, tvdb_id)
-        self.set_themes(metadata, remote_metadata, data_urls['theme'])
+        if not (yaml_skip and yaml_skip.get('themes')):
+            tvdb_id = self.get_tvdb_id(remote_metadata)
+            if tvdb_id:
+                Log.Debug("metadata_id='%s' : TVDB_ID='%s'", metadata.id, tvdb_id)
+            self.set_themes(metadata, remote_metadata, data_urls['theme'])
 
     def update_season(self, metadata, remote_metadata, data_urls, media_season_index):
         metadata_season = metadata.seasons[media_season_index]
@@ -441,7 +450,7 @@ class ModuleKtv(AgentBase):
                 except Exception:
                     Log.Exception('')
 
-    def update(self, metadata, media, lang):
+    def update(self, metadata, media, lang, yaml_skip=None):
         # 시즌이 2개 이상이고 시즌 번호가 1, 0만 있는지 검사
         has_multiple_seasons = False
         if getattr(media, 'seasons', None) and len(media.seasons) > 1:
@@ -463,10 +472,13 @@ class ModuleKtv(AgentBase):
             if tmp and search_key in tmp:
                 search_data = tmp[search_key]
                 info_json = tmp
-        # info.json에 검색결과가 없으면 검색 후 저장
-        search_data = search_data or self.send_search(self.module_name, media.title, False)
-        if search_data or is_write_json:
-            info_json[search_key] = search_data
+        # info.json에 검색결과가 없으면 검색 후 저장 (yaml_skip 모드에서 단일 시즌이거나 시즌 전체 스킵이면 검색 생략)
+        if yaml_skip and (not has_multiple_seasons or yaml_skip.get('skip_all_seasons')):
+            search_data = search_data or {}
+        else:
+            search_data = search_data or self.send_search(self.module_name, media.title, False)
+            if search_data or is_write_json:
+                info_json[search_key] = search_data
 
         module_prefs = self.get_module_prefs(self.module_name)
         try:
@@ -522,21 +534,29 @@ class ModuleKtv(AgentBase):
         section_id = self.get_section_id(media.id)
 
         # 메타데이터 초기화
-        try:
-            self.update_info(metadata, media, main_meta_info, data_urls, has_multiple_seasons, section_id)
-        except Exception:
-            Log.Exception("기본 정보 업데이트 실패")
+        if not (yaml_skip and yaml_skip.get('skip_show_info')):
+            try:
+                self.update_info(metadata, media, main_meta_info, data_urls, has_multiple_seasons, section_id, yaml_skip=yaml_skip)
+            except Exception:
+                Log.Exception("기본 정보 업데이트 실패")
 
         series_data = (search_data.get('daum') or {}).get('series') or ()
+        skip_seasons = (yaml_skip or {}).get('seasons') or ()
+        skip_episodes = (yaml_skip or {}).get('episodes') or ()
 
         @parallelize
         def UpdateSeasons():
+            if yaml_skip and yaml_skip.get('skip_all_seasons'):
+                return
             index_list = sorted(media.seasons.keys(), key=get_sort_key)
             Log.Debug('[%s] Season indexes: %s', media.id, index_list)
 
             main_meta_info_episodes_by_date = {}
             for media_season_index in index_list:
                 try:
+                    if str(media_season_index) in skip_seasons:
+                        Log.Debug("[%s] YAML 커버 시즌 건너뛰기: %s", media.id, media_season_index)
+                        continue
                     """
                     2026-03-17 halfaider
                     사용자 설정값에서 지정한 시즌만 업데이트
@@ -615,11 +635,12 @@ class ModuleKtv(AgentBase):
                         2026-03-19 halfaider
                         모든 시즌 포스터에 1시즌의 포스터가 중복 저장되어 있을 경우 초기화
                         """
-                        metadata_season.posters.validate_keys([])
-                        metadata_season.art.validate_keys([])
-                        metadata_season.banners.validate_keys([])
+                        if not yaml_skip:
+                            metadata_season.posters.validate_keys([])
+                            metadata_season.art.validate_keys([])
+                            metadata_season.banners.validate_keys([])
 
-                        if meta_info.get('code') != main_meta_info.get('code'):
+                        if meta_info.get('code') != main_meta_info.get('code') and not (yaml_skip and yaml_skip.get('skip_show_info')):
                             # Daum 시리즈로 매칭 시 각 시즌의 정보를 적용
                             @task
                             def UpdateSeason(metadata=metadata, meta_info=meta_info, data_urls=data_urls, media_season_index=media_season_index):
@@ -652,6 +673,8 @@ class ModuleKtv(AgentBase):
                         Log.Debug("[%s] Episode count: API=%s Metadata=%s Media=%s Missing=%s", media.id, count_api, count_metadata, count_media, count_api - max(count_metadata, count_media))
 
                         for media_episode_index in media_episodes:
+                            if (str(media_season_index), str(media_episode_index)) in skip_episodes:
+                                continue
                             media_episode = media_episodes[media_episode_index]
                             metadata_episode = metadata_episodes[media_episode_index]
                             @task
@@ -707,7 +730,7 @@ class ModuleKtv(AgentBase):
                     token = self.get_token()
                     for media_season_index in media.seasons:
                         Log.Debug('[%s] media_season_index: %s', media.id, media_season_index)
-                        if media_season_index == '0':
+                        if media_season_index == '0' or str(media_season_index) in skip_seasons:
                             continue
                         try:
                             filepath = media.seasons[media_season_index].all_parts()[0].file
@@ -746,18 +769,25 @@ class ModuleKtv(AgentBase):
         2026-03-12 halfaider
         이걸 해줘야 고아 파일이 안 생김
         """
-        for data_type, urls in data_urls.items():
-            if data_type == 'poster':
-                bucket = metadata.posters
-            elif data_type == 'landscape':
-                bucket = metadata.art
-            elif data_type == 'banner':
-                bucket = metadata.banners
-            elif data_type == 'theme':
-                bucket = metadata.themes
-            else:
-                continue
-            bucket.validate_keys(urls)
+        if not (yaml_skip and yaml_skip.get('skip_show_info')):
+            for data_type, urls in data_urls.items():
+                if data_type == 'poster':
+                    if yaml_skip and yaml_skip.get('posters'):
+                        continue
+                    bucket = metadata.posters
+                elif data_type == 'landscape':
+                    if yaml_skip and yaml_skip.get('art'):
+                        continue
+                    bucket = metadata.art
+                elif data_type == 'banner':
+                    bucket = metadata.banners
+                elif data_type == 'theme':
+                    if yaml_skip and yaml_skip.get('themes'):
+                        continue
+                    bucket = metadata.themes
+                else:
+                    continue
+                bucket.validate_keys(urls)
 
     def get_data_from_info_json(self, search_code, search_title, info_json = None, is_write_json = False):
         meta_info = {}

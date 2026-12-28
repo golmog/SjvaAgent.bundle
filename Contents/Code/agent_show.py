@@ -57,9 +57,39 @@ class AgentShow(Agent.TV_Shows):
         if self.instance_list['Y'].is_show_extra(media):
             local_tv_extras_update(metadata, media)
 
+        if metadata.id[0] == 'Y':
+            self.instance_list['Y'].update(metadata, media, lang)
+            return
+
+        yaml_mod = self.instance_list['Y']
+        yaml_enabled = self.instance_list[metadata.id[0]].is_yaml_enabled(media)
+        guid_parts = yaml_mod.parse_guid(metadata.guid)
+
+        if yaml_enabled and not guid_parts.get('is_episode'):
+            plan = yaml_mod.get_primary_plan(media)
+            if plan and plan.get('is_primary'):
+                if plan.get('need_remote'):
+                    self.instance_list[metadata.id[0]].update(metadata, media, lang, yaml_skip=plan['yaml_skip'])
+                yaml_mod.update(
+                    metadata, media, lang,
+                    is_primary=False,
+                    preloaded=(plan['filepath_list'], plan['data']),
+                    clean_yaml_media=True
+                )
+                return
+            elif plan is not None:
+                self.instance_list[metadata.id[0]].update(metadata, media, lang)
+                if plan.get('data') is not None:
+                    yaml_mod.update(
+                        metadata, media, lang,
+                        is_primary=False,
+                        preloaded=(plan['filepath_list'], plan['data'])
+                    )
+                return
+
         self.instance_list[metadata.id[0]].update(metadata, media, lang)
-        if metadata.id[0] != 'Y' and self.instance_list[metadata.id[0]].is_yaml_enabled(media):
-            self.instance_list['Y'].update(metadata, media, lang, is_primary=False)
+        if yaml_enabled:
+            yaml_mod.update(metadata, media, lang, is_primary=False)
 
 
 

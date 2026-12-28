@@ -55,9 +55,13 @@ class ModuleYamlShow(ModuleYamlBase):
 
 
     # 다른 모듈에서 처리한 이후 있는 값들만 덮어씌움.
-    def update(self, metadata, media, lang, is_primary=True):
+    def update(self, metadata, media, lang, is_primary=True, preloaded=None, clean_yaml_media=False):
         try:
-            filepath_list = self.get_yaml_filepath(media, 'show')
+            if preloaded is not None:
+                filepath_list, data = preloaded
+            else:
+                filepath_list = self.get_yaml_filepath(media, 'show')
+                data = None
             Log('YAML show : %s', filepath_list)
             # Y 면 기본적으로 어느정도 세팅한다... YD만 하지 말고
             if is_primary and metadata.id.startswith('Y'):
@@ -80,17 +84,10 @@ class ModuleYamlShow(ModuleYamlBase):
                 #if metadata.id.startswith('YD'):
                 return False
 
-            data = None
-            for location in filepath_list['locations']:
-                location_data = self.load_show_data(location)
+            if data is None:
+                data = self.load_merged_data(filepath_list)
                 if data is None:
-                    if location_data is None:
-                        # 기준 show.yaml을 읽을 수 없으면 기존 메타데이터 유지
-                        Log.Error('YAML 로딩 실패: %s', location['show'])
-                        return False
-                    data = location_data
-                elif location_data is not None:
-                    self.fill_data(data, location_data)
+                    return False
 
             #Log(self.d(data))
 
@@ -121,9 +118,9 @@ class ModuleYamlShow(ModuleYamlBase):
 
             self.set_data_person(metadata, data, 'roles', is_primary)
 
-            self.set_data_media(metadata, data, 'posters', is_primary)
-            self.set_data_media(metadata, data, 'art', is_primary)
-            self.set_data_media(metadata, data, 'themes', is_primary)
+            self.set_data_media(metadata, data, 'posters', is_primary, clean_if_loaded=clean_yaml_media)
+            self.set_data_media(metadata, data, 'art', is_primary, clean_if_loaded=clean_yaml_media)
+            self.set_data_media(metadata, data, 'themes', is_primary, clean_if_loaded=clean_yaml_media)
             self.set_data_extras(metadata, data, 'extras', is_primary)
 
             index_list = [index for index in media.seasons]
@@ -139,7 +136,7 @@ class ModuleYamlShow(ModuleYamlBase):
                         continue
 
                     @task
-                    def UpdateSeason(metadata=metadata, data=data, media=media, metadata_season=metadata_season, media_season_index=media_season_index, is_primary=is_primary):
+                    def UpdateSeason(metadata=metadata, data=data, media=media, metadata_season=metadata_season, media_season_index=media_season_index, is_primary=is_primary, clean_yaml_media=clean_yaml_media):
                         data_season = data['seasons'][str(media_season_index)]
                         value = self.get(data_season, 'title', None)
                         if value is not None:
@@ -151,8 +148,8 @@ class ModuleYamlShow(ModuleYamlBase):
                             #metadata_season.summary = value
                             self.set_season_info_by_web(media, media_season_index, summary=value)
 
-                        self.set_data_media(metadata_season, data_season, 'posters', is_primary)
-                        self.set_data_media(metadata_season, data_season, 'art', is_primary)
+                        self.set_data_media(metadata_season, data_season, 'posters', is_primary, clean_if_loaded=clean_yaml_media)
+                        self.set_data_media(metadata_season, data_season, 'art', is_primary, clean_if_loaded=clean_yaml_media)
                         self.set_data_extras(metadata_season, data_season, 'extras', is_primary)
 
 
@@ -172,10 +169,100 @@ class ModuleYamlShow(ModuleYamlBase):
                             self.set_data_person(metadata_episode, data, 'writers', is_primary)
                             self.set_data_person(metadata_episode, data, 'directors', is_primary)
                             self.set_data_extras(metadata_episode, data_episode, 'extras', is_primary)
-                            self.set_data_media(metadata_episode, data_episode, 'thumbs', is_primary)
+                            self.set_data_media(metadata_episode, data_episode, 'thumbs', is_primary, clean_if_loaded=clean_yaml_media)
         except Exception as e:
             Log.Exception('')
 
+
+
+    def load_merged_data(self, filepath_list):
+        if filepath_list is None or (filepath_list['show'] is None and len(filepath_list['seasons']) == 0):
+            return None
+        data = None
+        for location in filepath_list['locations']:
+            location_data = self.load_show_data(location)
+            if data is None:
+                if location_data is None:
+                    # 기준 show.yaml을 읽을 수 없으면 기존 메타데이터 유지
+                    Log.Error('YAML 로딩 실패: %s', location['show'])
+                    return None
+                data = location_data
+            elif location_data is not None:
+                self.fill_data(data, location_data)
+        return data
+
+
+    def get_primary_plan(self, media):
+        try:
+            filepath_list = self.get_yaml_filepath(media, 'show')
+            if filepath_list is None or (filepath_list['show'] is None and len(filepath_list['seasons']) == 0):
+                return {'filepath_list': filepath_list, 'data': None, 'is_primary': False}
+            data = self.load_merged_data(filepath_list)
+            if data is None:
+                return {'filepath_list': filepath_list, 'data': None, 'is_primary': False, 'load_failed': True}
+            if self.get(data, 'primary', 'false') != 'true':
+                return {'filepath_list': filepath_list, 'data': data, 'is_primary': False}
+
+            has_show_title = bool(self.get(data, 'title', None))
+            has_show_summary = bool(self.get(data, 'summary', None))
+            has_show_studio = bool(self.get(data, 'studio', None))
+            has_show_genres = bool(self.get_list(data, 'genres'))
+            has_show_roles = bool(self.get_person_list(data, 'roles'))
+            has_show_posters = bool(self.get_media_list(data, 'posters'))
+            has_show_art = bool(self.get_media_list(data, 'art'))
+            has_show_themes = bool(self.get_media_list(data, 'themes'))
+
+            need_show_info = not (
+                has_show_title and has_show_summary and has_show_studio
+                and has_show_genres and has_show_roles and has_show_posters
+            )
+
+            skip_episodes = set()
+            skip_seasons = set()
+            missing_episodes = 0
+            seasons_data = data.get('seasons') or {}
+
+            for media_season_index in media.seasons:
+                s_key = str(media_season_index)
+                data_season = seasons_data.get(s_key) or {}
+                data_episodes = data_season.get('episodes') or {}
+                media_episodes = media.seasons[media_season_index].episodes
+                season_missing = 0
+                for media_episode_index in media_episodes:
+                    e_key = str(media_episode_index)
+                    ep_data = data_episodes.get(e_key)
+                    if ep_data and self.get(ep_data, 'title', None) and self.get_media_list(ep_data, 'thumbs'):
+                        skip_episodes.add((s_key, e_key))
+                    else:
+                        season_missing += 1
+                        missing_episodes += 1
+                if season_missing == 0:
+                    skip_seasons.add(s_key)
+
+            need_remote = need_show_info or (missing_episodes > 0)
+            yaml_skip = {
+                'episodes': skip_episodes,
+                'seasons': skip_seasons,
+                'posters': has_show_posters,
+                'art': has_show_art,
+                'themes': has_show_themes,
+                'skip_show_info': not need_show_info,
+                'skip_all_seasons': (missing_episodes == 0),
+            }
+            Log(
+                'YAML primary plan [%s]: need_remote=%s need_show_info=%s skip_eps=%s missing_eps=%s skip_seasons=%s/%s',
+                media.id, need_remote, need_show_info, len(skip_episodes), missing_episodes, len(skip_seasons), len(media.seasons)
+            )
+            return {
+                'filepath_list': filepath_list,
+                'data': data,
+                'is_primary': True,
+                'need_remote': need_remote,
+                'yaml_skip': yaml_skip,
+            }
+        except Exception as e:
+            Log.Exception(str(e))
+            return None
 
 
     def get_episode_files(self, media):
