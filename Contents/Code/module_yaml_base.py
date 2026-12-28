@@ -49,19 +49,24 @@ class ModuleYamlBase(AgentBase):
                             if os.path.exists(yaml_filepath):
                                 return yaml_filepath
             elif content_type == 'show':
-                filepath_list = {'show':None, 'seasons':[]}
+                # show: 기준 show.yaml, seasons: 전체 season.yaml, locations: 폴더별 목록 (기준 폴더가 맨 앞)
+                filepath_list = {'show':None, 'seasons':[], 'locations':[]}
                 if 'Location' in data['MediaContainer']['Metadata'][0]:
-                    folderpath = data['MediaContainer']['Metadata'][0]['Location'][0]['path']
-                    yaml_filepath = os.path.join(folderpath, 'show.yaml')
-                    if os.path.exists(yaml_filepath):
-                        filepath_list['show'] = yaml_filepath
-                    filelist = os.listdir(folderpath)
-                    for filename in filelist:
-                        filepath = os.path.join(folderpath, filename)
-                        if os.path.isdir(filepath):
-                            season_yaml_filepath = os.path.join(filepath, 'season.yaml')
-                            if os.path.exists(season_yaml_filepath):
-                                filepath_list['seasons'].append(season_yaml_filepath)
+                    for index, location in enumerate(data['MediaContainer']['Metadata'][0]['Location']):
+                        try:
+                            filepath_list['locations'].append(self.get_show_yaml_in_folder(location['path']))
+                        except Exception as e:
+                            # 첫번째 폴더를 읽을 수 없으면 중단, 추가 폴더는 건너뜀
+                            if index == 0:
+                                raise
+                            Log.Exception(str(e))
+                    base = self.get_base_location(filepath_list['locations'])
+                    if base is not None:
+                        filepath_list['show'] = base['show']
+                        filepath_list['locations'].remove(base)
+                        filepath_list['locations'].insert(0, base)
+                    for location in filepath_list['locations']:
+                        filepath_list['seasons'].extend(location['seasons'])
                     return filepath_list
             elif content_type == 'album':
                 data = AgentBase.my_JSON_ObjectFromURL('http://127.0.0.1:32400/library/metadata/%s/children' % metadata_key)
@@ -116,6 +121,36 @@ class ModuleYamlBase(AgentBase):
 
         except Exception as e:
             Log.Exception(str(e))
+
+
+    def get_show_yaml_in_folder(self, folderpath):
+        ret = {'show':None, 'seasons':[]}
+        yaml_filepath = os.path.join(folderpath, 'show.yaml')
+        if os.path.exists(yaml_filepath):
+            ret['show'] = yaml_filepath
+        for filename in os.listdir(folderpath):
+            filepath = os.path.join(folderpath, filename)
+            if os.path.isdir(filepath):
+                season_yaml_filepath = os.path.join(filepath, 'season.yaml')
+                if os.path.exists(season_yaml_filepath):
+                    ret['seasons'].append(season_yaml_filepath)
+        return ret
+
+
+    def get_base_location(self, locations):
+        # show.yaml이 여러 개면 primary: true인 것이 기준, 없으면 첫번째 것이 기준
+        candidates = [x for x in locations if x['show'] is not None]
+        if len(candidates) > 1:
+            for location in candidates:
+                data = self.yaml_load(location['show'])
+                if not isinstance(data, dict):
+                    # 첫번째 show.yaml을 읽을 수 없으면 기준을 바꾸지 않음
+                    if location is candidates[0]:
+                        break
+                    continue
+                if self.get(data, 'primary', 'false') == 'true':
+                    return location
+        return candidates[0] if candidates else None
 
 
     def get(self, data, field, default):

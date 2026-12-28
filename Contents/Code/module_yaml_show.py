@@ -60,64 +60,37 @@ class ModuleYamlShow(ModuleYamlBase):
             filepath_list = self.get_yaml_filepath(media, 'show')
             Log('YAML show : %s', filepath_list)
             # Y 면 기본적으로 어느정도 세팅한다... YD만 하지 말고
-            # 니미 너무 오래걸린다.
             if is_primary and metadata.id.startswith('Y'):
                 metadata.title = media.title
+                episode_files = self.get_episode_files(media)
                 index_list = [index for index in media.seasons]
                 index_list = sorted(index_list)
                 for media_season_index in index_list:
                     for media_episode_index in media.seasons[media_season_index].episodes:
                         episode_meta = metadata.seasons[media_season_index].episodes[media_episode_index]
                         epi_media_id = media.seasons[media_season_index].episodes[media_episode_index].id
-                        epi_media = self.my_JSON_ObjectFromURL('http://127.0.0.1:32400/library/metadata/%s' % epi_media_id)
-                        #Log(self.d(epi_media))
-                        filename = epi_media['MediaContainer']['Metadata'][0]['Media'][0]['Part'][0]['file']
+                        filename = episode_files.get(str(epi_media_id))
+                        if filename is None:
+                            epi_media = self.my_JSON_ObjectFromURL('http://127.0.0.1:32400/library/metadata/%s' % epi_media_id)
+                            #Log(self.d(epi_media))
+                            filename = epi_media['MediaContainer']['Metadata'][0]['Media'][0]['Part'][0]['file']
                         episode_meta.title = os.path.splitext(os.path.basename(filename))[0]
 
             if filepath_list == None or (filepath_list['show'] is None and len(filepath_list['seasons'])  == 0):
                 #if metadata.id.startswith('YD'):
                 return False
 
-            data = {}
-            try:
-                if filepath_list['show'] is not None:
-                    data = self.yaml_load(filepath_list['show'])
-            except Exception as exception:
-                Log.Exception(str(exception))
-            finally:
-                if 'seasons' not in data:
-                    data['seasons'] = {}
-            if type(data['seasons']) == type([]):
-                to_dict = {}
-                for season in data['seasons']:
-                    try:
-                        if str(season['index']) not in to_dict:
-                            to_dict[str(season['index'])] = season
-                    except Exception:
-                        pass
-                data['seasons'] = to_dict
-
-
-            for season_yamlpath in filepath_list['seasons']:
-                try:
-                    tmp = self.yaml_load(season_yamlpath)
-                    #data['seasons'].append(tmp)
-                    if 'index' in tmp:
-                        data['seasons'][str(tmp['index'])] = tmp
-                except Exception as exception:
-                    Log.Exception(str(exception))
-
-            # episodes to dict
-            for season_index, season in data['seasons'].items():
-                if 'episodes' in season and type(season['episodes']) == type([]):
-                    to_dict = {}
-                    for episode in season['episodes']:
-                        try:
-                            if str(episode['index']) not in to_dict:
-                                to_dict[str(episode['index'])] = episode
-                        except Exception:
-                            pass
-                    season['episodes'] = to_dict
+            data = None
+            for location in filepath_list['locations']:
+                location_data = self.load_show_data(location)
+                if data is None:
+                    if location_data is None:
+                        # 기준 show.yaml을 읽을 수 없으면 기존 메타데이터 유지
+                        Log.Error('YAML 로딩 실패: %s', location['show'])
+                        return False
+                    data = location_data
+                elif location_data is not None:
+                    self.fill_data(data, location_data)
 
             #Log(self.d(data))
 
@@ -203,6 +176,72 @@ class ModuleYamlShow(ModuleYamlBase):
         except Exception as e:
             Log.Exception('')
 
+
+
+    def get_episode_files(self, media):
+        # 에피소드별로 요청하면 오래 걸리고, 한번에 요청하면 JSON 최대 크기(5MB)를 넘을 수 있어서 나눠서 요청
+        ret = {}
+        try:
+            start = 0
+            while True:
+                url = 'http://127.0.0.1:32400/library/metadata/%s/allLeaves?X-Plex-Container-Start=%s&X-Plex-Container-Size=500' % (media.id, start)
+                container = self.my_JSON_ObjectFromURL(url)['MediaContainer']
+                episodes = container.get('Metadata') or []
+                for episode in episodes:
+                    try:
+                        ret[str(episode['ratingKey'])] = episode['Media'][0]['Part'][0]['file']
+                    except Exception:
+                        pass
+                start += len(episodes)
+                if not episodes or start >= int(container.get('totalSize') or 0):
+                    break
+        except Exception as e:
+            Log.Exception(str(e))
+        return ret
+
+
+    # 한 폴더의 show.yaml, season.yaml
+    def load_show_data(self, location):
+        data = {}
+        if location['show'] is not None:
+            data = self.yaml_load(location['show'])
+            if not isinstance(data, dict):
+                return None
+        data['seasons'] = self.index_to_dict(data.get('seasons'))
+
+        for season_yamlpath in location['seasons']:
+            try:
+                tmp = self.yaml_load(season_yamlpath)
+                if 'index' in tmp:
+                    data['seasons'][str(tmp['index'])] = tmp
+            except Exception as exception:
+                Log.Exception(str(exception))
+
+        for season in data['seasons'].values():
+            season['episodes'] = self.index_to_dict(season.get('episodes'))
+        return data
+
+
+    def index_to_dict(self, value):
+        ret = {}
+        if isinstance(value, dict):
+            for index, item in value.items():
+                if isinstance(item, dict):
+                    ret[str(index)] = item
+        elif isinstance(value, list):
+            for item in value:
+                if isinstance(item, dict) and 'index' in item and str(item['index']) not in ret:
+                    ret[str(item['index'])] = item
+        return ret
+
+
+    # data에 없거나 비어 있는 값만 extra의 값으로 채움
+    def fill_data(self, data, extra):
+        for key, value in extra.items():
+            if isinstance(data.get(key), dict) and isinstance(value, dict):
+                self.fill_data(data[key], value)
+            elif value and not data.get(key):
+                data[key] = value
 
 
     def set_season_info_by_web(self, media, media_season_index, title=None, summary=None):
